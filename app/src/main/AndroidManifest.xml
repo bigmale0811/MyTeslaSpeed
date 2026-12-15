@@ -8,6 +8,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 上車自動啟動：偵測手機連上車子的藍牙 -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- 在背景自己啟動定位提醒，位置權限要「一律允許」 -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- 直接跳出「不限制耗電」的詢問 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Android 11 以上要宣告才找得到手機的語音引擎 -->
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
@@ -30,5 +38,15 @@
             android:name=".SpeedCamService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- 系統在藍牙裝置連上／斷開時通知，App 沒開也收得到 -->
+        <receiver
+            android:name=".CarBluetoothReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

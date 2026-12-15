@@ -1,9 +1,16 @@
 package app.myteslaspeed.android;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -18,14 +25,17 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
 
-/** 主畫面：開始／停止提醒、更新測速資料、測試語音。 */
+/** 主畫面：開始／停止提醒、上車自動啟動設定、更新測速資料、測試語音。 */
 public class MainActivity extends Activity implements AppState.Listener {
+    static final String EXTRA_START = "start";
     private static final int REQ_PERMISSIONS = 1;
+    private static final int REQ_SETUP = 2;
 
-    private TextView speed, next, data, spoken;
-    private Button toggle;
+    private TextView speed, next, data, spoken, carStatus;
+    private Button toggle, autoToggle, setup;
     private Speaker testSpeaker;
 
     @Override protected void onCreate(Bundle state) {
@@ -51,8 +61,18 @@ public class MainActivity extends Activity implements AppState.Listener {
             if (testSpeaker == null) testSpeaker = new Speaker(this);
             testSpeaker.speak("前方 300 公尺，測速照相，速限 60");
         });
-        Button battery = button("設定：不要限制背景耗電", v ->
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+        Button battery = button("設定：不要限制背景耗電", v -> requestBatteryUnrestricted());
+
+        TextView carTitle = text("上車自動啟動", 20);
+        carStatus = text("", 14);
+        Button pickCar = button("選擇車子的藍牙", v -> pickCar());
+        autoToggle = button("", v -> {
+            boolean on = !CarSettings.autoStart(this);
+            CarSettings.setAutoStart(this, on);
+            if (on && !AutoStart.missing(this).isEmpty()) setupNext();
+            render();
+        });
+        setup = button("", v -> setupNext());
 
         root.addView(title);
         root.addView(speed);
@@ -61,11 +81,31 @@ public class MainActivity extends Activity implements AppState.Listener {
         root.addView(update);
         root.addView(test);
         root.addView(battery);
+        root.addView(carTitle);
+        root.addView(carStatus);
+        root.addView(pickCar);
+        root.addView(autoToggle);
+        root.addView(setup);
         root.addView(data);
         root.addView(spoken);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+        handleStartExtra(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleStartExtra(intent);
+    }
+
+    /** 從「已連上車子，點一下開始」的通知打開時，直接開始提醒。 */
+    private void handleStartExtra(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_START, false)) return;
+        intent.removeExtra(EXTRA_START);
+        Notifications.cancelTapToStart(this);
+        if (!AppState.running && ensurePermissions()) SpeedCamService.start(this);
     }
 
     @Override protected void onResume() {
@@ -103,6 +143,96 @@ public class MainActivity extends Activity implements AppState.Listener {
         data.setText(d);
         String last = AppState.lastSpoken;
         spoken.setText(last == null || last.isEmpty() ? "" : "最近播報：" + last);
+
+        boolean auto = CarSettings.autoStart(this);
+        String car = CarSettings.name(this);
+        List<String> missing = AutoStart.missing(this);
+        StringBuilder c = new StringBuilder();
+        c.append("車子：").append(CarSettings.address(this).isEmpty() ? "還沒選" : (car.isEmpty() ? CarSettings.address(this) : car));
+        c.append("\n").append(auto ? "已開啟：手機連上車子藍牙就開始提醒，斷線 1 分鐘後停止" : "目前關閉");
+        if (!missing.isEmpty()) c.append("\n還缺：").append(String.join("、", missing));
+        else c.append("\n設定都完成了");
+        carStatus.setText(c);
+        autoToggle.setText(auto ? "關閉上車自動啟動" : "開啟上車自動啟動");
+        setup.setText(missing.isEmpty() ? "設定都完成了" : "下一步設定（還缺 " + missing.size() + " 項）");
+        setup.setEnabled(!missing.isEmpty());
+    }
+
+    /** 一次處理一個還缺的設定，按一次走一步。 */
+    private void setupNext() {
+        if (CarSettings.address(this).isEmpty()) { pickCar(); return; }
+        if (!AutoStart.hasBluetooth(this)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_SETUP);
+            return;
+        }
+        if (!AutoStart.hasFineLocation(this)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_SETUP);
+            return;
+        }
+        if (!AutoStart.hasBackgroundLocation(this)) {
+            Toast.makeText(this, "位置權限請選「一律允許」", Toast.LENGTH_LONG).show();
+            if (Build.VERSION.SDK_INT >= 29)
+                requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_SETUP);
+            return;
+        }
+        if (!AutoStart.batteryUnrestricted(this)) { requestBatteryUnrestricted(); return; }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_SETUP);
+    }
+
+    @SuppressLint("BatteryLife")
+    private void requestBatteryUnrestricted() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        }
+    }
+
+    private void openAppSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName())));
+    }
+
+    /** 列出已配對的藍牙裝置，讓使用者選自己的車。 */
+    @SuppressLint("MissingPermission")
+    private void pickCar() {
+        if (!AutoStart.hasBluetooth(this)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_SETUP);
+            return;
+        }
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        if (adapter == null) {
+            Toast.makeText(this, "這支手機沒有藍牙", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+        if (bonded == null || bonded.isEmpty()) {
+            Toast.makeText(this, "找不到已配對的裝置。請先在手機藍牙設定和車子配對，或先打開藍牙", Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<BluetoothDevice> devices = new ArrayList<>(bonded);
+        String[] labels = new String[devices.size()];
+        for (int i = 0; i < labels.length; i++) {
+            String n = devices.get(i).getName();
+            labels[i] = (n == null || n.isEmpty() ? "（沒有名稱）" : n) + "\n" + devices.get(i).getAddress();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("選你的車子（車上藍牙的名稱）")
+                .setItems(labels, (d, which) -> {
+                    BluetoothDevice dev = devices.get(which);
+                    String n = dev.getName();
+                    CarSettings.setCar(this, dev.getAddress(), n == null ? "" : n);
+                    CarSettings.setAutoStart(this, true);
+                    render();
+                    if (!AutoStart.missing(this).isEmpty()) setupNext();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void preloadCount() {
@@ -149,6 +279,17 @@ public class MainActivity extends Activity implements AppState.Listener {
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_SETUP) {
+            boolean denied = false;
+            for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) denied = true;
+            if (denied || results.length == 0) {
+                // 被拒絕或系統不再跳出詢問時，直接開 App 設定頁讓使用者自己改。
+                Toast.makeText(this, "請在設定裡開啟：" + String.join("、", AutoStart.missing(this)), Toast.LENGTH_LONG).show();
+                openAppSettings();
+            } else setupNext();
+            render();
+            return;
+        }
         if (code != REQ_PERMISSIONS) return;
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             SpeedCamService.start(this);

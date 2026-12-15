@@ -30,6 +30,11 @@ import app.myteslaspeed.core.CameraIndex;
 /** 前景服務：持續用 GPS 定位，比對前方測速點並語音提醒。螢幕關掉也會繼續。 */
 public class SpeedCamService extends Service implements LocationListener {
     static final String ACTION_STOP = "app.myteslaspeed.STOP";
+    static final String ACTION_FROM_CAR = "app.myteslaspeed.FROM_CAR";
+    static final String ACTION_CAR_LEFT = "app.myteslaspeed.CAR_LEFT";
+    static final String ACTION_CAR_BACK = "app.myteslaspeed.CAR_BACK";
+    /** 藍牙斷線後等多久才停止，避免途中短暫斷線就把提醒關掉。 */
+    private static final long CAR_LEFT_GRACE_MS = 60_000L;
     private static final String CHANNEL = "speedcam";
     private static final int NOTIFICATION_ID = 1;
 
@@ -41,9 +46,17 @@ public class SpeedCamService extends Service implements LocationListener {
     private volatile AlertEngine engine;
     private Location previous;
     private String notificationText = "";
+    private final Runnable stopAfterCarLeft = this::stopSelf;
+    private boolean carLeftPending;
 
     static void start(Context context) {
         Intent i = new Intent(context, SpeedCamService.class);
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i); else context.startService(i);
+    }
+
+    /** 連上車子藍牙時由背景啟動；會先唸一句讓駕駛知道已經開始。 */
+    static void startFromCar(Context context) {
+        Intent i = new Intent(context, SpeedCamService.class).setAction(ACTION_FROM_CAR);
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i); else context.startService(i);
     }
 
@@ -66,11 +79,33 @@ public class SpeedCamService extends Service implements LocationListener {
             stopSelf();
             return START_NOT_STICKY;
         }
-        startInForeground("準備中…");
+        if (ACTION_CAR_LEFT.equals(action) || ACTION_CAR_BACK.equals(action)) {
+            // 只對正在執行的服務有意義；沒在執行就直接結束。
+            if (!AppState.running) { stopSelf(startId); return START_NOT_STICKY; }
+            if (ACTION_CAR_LEFT.equals(action)) {
+                carLeftPending = true;
+                main.removeCallbacks(stopAfterCarLeft);
+                main.postDelayed(stopAfterCarLeft, CAR_LEFT_GRACE_MS);
+                updateNotification("已離開車子，1 分鐘後自動停止");
+            } else cancelCarLeft();
+            return START_NOT_STICKY;
+        }
+        cancelCarLeft();
+        try {
+            startInForeground("準備中…");
+        } catch (RuntimeException e) {
+            // 權限被收回等情況：Android 不准啟動定位服務，改請使用者點通知。
+            if (ACTION_FROM_CAR.equals(action)) Notifications.showTapToStart(this);
+            AppState.dataMessage = "無法在背景啟動：" + e.getMessage();
+            AppState.changed();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!AppState.running) {
             AppState.running = true;
             loadCameras();
             startLocation();
+            if (ACTION_FROM_CAR.equals(action)) speaker.speak("已連上車子，開始測速提醒");
             AppState.changed();
         }
         // 被系統關掉時不自動重啟：背景重啟定位服務在新版 Android 會被擋。
@@ -81,6 +116,13 @@ public class SpeedCamService extends Service implements LocationListener {
         Notification n = buildNotification(text);
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         else startForeground(NOTIFICATION_ID, n);
+    }
+
+    private void cancelCarLeft() {
+        if (!carLeftPending) return;
+        carLeftPending = false;
+        main.removeCallbacks(stopAfterCarLeft);
+        updateNotification(AppState.cameraCount >= 0 ? "測速點 " + AppState.cameraCount + " 筆" : "準備中…");
     }
 
     private Notification buildNotification(String text) {
@@ -129,7 +171,7 @@ public class SpeedCamService extends Service implements LocationListener {
         AppState.cameraCount = cams.size();
         AppState.dataUpdatedAt = repository.updatedAt();
         AppState.dataMessage = message;
-        main.post(() -> updateNotification("測速點 " + cams.size() + " 筆"));
+        main.post(() -> { if (!carLeftPending) updateNotification("測速點 " + cams.size() + " 筆"); });
     }
 
     private void startLocation() {
@@ -173,6 +215,7 @@ public class SpeedCamService extends Service implements LocationListener {
     @Override public void onProviderDisabled(String provider) {}
 
     @Override public void onDestroy() {
+        main.removeCallbacks(stopAfterCarLeft);
         locations.removeUpdates(this);
         speaker.shutdown();
         io.shutdownNow();
