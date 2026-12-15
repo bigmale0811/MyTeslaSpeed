@@ -17,7 +17,12 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
         boolean autoPlay = CarSettings.autoPlay(context);
         if (!autoStart && !autoPlay) return;
         BluetoothDevice device = device(intent);
-        if (device == null || !CarSettings.isCar(context, device.getAddress())) return;
+        if (device == null) return;
+        if (!CarSettings.isCar(context, device.getAddress())) {
+            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action))
+                CarSettings.log(context, "連上別的藍牙裝置（" + name(device) + "），不是選的車");
+            return;
+        }
 
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             if (autoPlay) {
@@ -37,18 +42,22 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
     private static void carConnected(Context context) {
         if (AppState.running) {
             // 短暫斷線又連回來：取消倒數停止。
+            CarSettings.log(context, "連上車子，提醒本來就在執行");
             tryStartService(context, SpeedCamService.ACTION_CAR_BACK);
             return;
         }
-        if (AutoStart.missing(context).isEmpty()) {
+        java.util.List<String> missing = AutoStart.missing(context);
+        if (missing.isEmpty()) {
             try {
                 SpeedCamService.startFromCar(context);
                 Notifications.cancelTapToStart(context);
+                CarSettings.log(context, "連上車子，已自動開始提醒");
                 return;
             } catch (RuntimeException e) {
                 // Android 不准背景啟動時（例如設定被改掉），改用通知請使用者點一下。
+                CarSettings.log(context, "連上車子，但 Android 不准在背景開始：" + e.getClass().getSimpleName());
             }
-        }
+        } else CarSettings.log(context, "連上車子，但還缺設定：" + String.join("、", missing) + "，改跳通知");
         Notifications.showTapToStart(context);
     }
 
@@ -57,6 +66,16 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
             context.startService(new Intent(context, SpeedCamService.class).setAction(action));
         } catch (RuntimeException ignored) {
             // 服務已經不在前景時，系統可能不准；這時本來就沒在提醒，不用處理。
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private static String name(BluetoothDevice d) {
+        try {
+            String n = d.getName();
+            return n == null || n.isEmpty() ? d.getAddress() : n;
+        } catch (SecurityException e) {
+            return d.getAddress();
         }
     }
 

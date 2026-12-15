@@ -99,7 +99,10 @@ public class SpeedCamService extends Service implements LocationListener {
             startInForeground("準備中…");
         } catch (RuntimeException e) {
             // 權限被收回等情況：Android 不准啟動定位服務，改請使用者點通知。
-            if (ACTION_FROM_CAR.equals(action)) Notifications.showTapToStart(this);
+            if (ACTION_FROM_CAR.equals(action)) {
+                Notifications.showTapToStart(this);
+                CarSettings.log(this, "連上車子，但 Android 不准開始定位：" + e.getClass().getSimpleName());
+            }
             AppState.dataMessage = "無法在背景啟動：" + e.getMessage();
             AppState.changed();
             stopSelf();

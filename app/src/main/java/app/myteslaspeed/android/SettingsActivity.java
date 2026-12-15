@@ -171,6 +171,9 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
             setup.title.setTextColor(Ui.AMBER);
             setup.setSubtitle(String.join("、", missing));
         }
+        String last = CarSettings.lastEvent(this);
+        String lastLine = "最近一次連車：" + (last.isEmpty() ? "還沒收到連上車子藍牙的通知" : last);
+        setup.setSubtitle(setup.subtitle.getText().length() == 0 ? lastLine : setup.subtitle.getText() + "\n" + lastLine);
 
         StringBuilder d = new StringBuilder();
         if (AppState.cameraCount >= 0) d.append("目前 ").append(AppState.cameraCount).append(" 筆");

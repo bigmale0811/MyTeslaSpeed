@@ -18,6 +18,14 @@ final class CarSettings {
     static boolean autoPlay(Context c) { return prefs(c).getBoolean("music", false); }
     static void setAutoPlay(Context c, boolean on) { prefs(c).edit().putBoolean("music", on).apply(); }
 
+    /** 最近一次連車的經過，顯示在設定頁，方便查「為什麼沒自動開始」。 */
+    static void log(Context c, String what) {
+        String when = new java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.TAIWAN).format(new java.util.Date());
+        prefs(c).edit().putString("last_event", when + "　" + what).apply();
+    }
+
+    static String lastEvent(Context c) { return prefs(c).getString("last_event", ""); }
+
     static void setCar(Context c, String address, String name) {
         prefs(c).edit().putString("address", address).putString("name", name).apply();
     }
