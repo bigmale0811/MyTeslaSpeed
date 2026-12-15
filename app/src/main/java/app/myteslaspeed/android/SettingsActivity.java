@@ -29,7 +29,7 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
     private static final int REQ_SETUP = 2;
 
-    private Ui.Row beep, quiet, duck, test, auto, car, setup, data, battery, version, install;
+    private Ui.Row beep, quiet, duck, test, auto, car, setup, autoPlay, musicApp, data, battery, version, install;
     private Speaker testSpeaker;
 
     @Override protected void onCreate(Bundle state) {
@@ -70,6 +70,21 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         setup = new Ui.Row(this, "完成設定", false, v -> setupNext());
         root.addView(Ui.sectionTitle(this, "上車自動啟動"));
         root.addView(Ui.group(this, auto.view, car.view, setup.view));
+
+        autoPlay = new Ui.Row(this, "連上車子藍牙自動播放 MyMusic", true, v -> {
+            boolean on = !CarSettings.autoPlay(this);
+            CarSettings.setAutoPlay(this, on);
+            if (on && CarSettings.address(this).isEmpty()) pickCar();
+            else if (on && !AutoStart.hasBluetooth(this))
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_SETUP);
+            render();
+        });
+        musicApp = new Ui.Row(this, "MyMusic", false, v -> {
+            Intent open = getPackageManager().getLaunchIntentForPackage(MusicLink.MUSIC_PACKAGE);
+            if (open != null) startActivity(open);
+        });
+        root.addView(Ui.sectionTitle(this, "音樂"));
+        root.addView(Ui.group(this, autoPlay.view, musicApp.view));
 
         data = new Ui.Row(this, "立即更新測速資料", false, v -> updateData());
         battery = new Ui.Row(this, "不限制背景耗電", false, v -> requestBatteryUnrestricted());
@@ -138,6 +153,12 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
 
         auto.setChecked(CarSettings.autoStart(this));
         auto.setSubtitle("連上就開始提醒，斷線 1 分鐘後停止");
+        autoPlay.setChecked(CarSettings.autoPlay(this));
+        autoPlay.setSubtitle(CarSettings.address(this).isEmpty() ? "要先在上面選好車子的藍牙"
+                : "接著播上次的歌，沒有的話播我的最愛；藍牙短暫斷線又連回不會重播");
+        MusicLink link = MusicLink.get(this);
+        musicApp.setSubtitle(!link.installed() ? "沒有安裝，開車畫面的按鍵會控制正在播放的 App"
+                : "需要 0.9.6 以上才能連動和語音點歌，點這裡打開");
         String addr = CarSettings.address(this), name = CarSettings.name(this);
         car.setSubtitle(addr.isEmpty() ? "還沒選，點這裡從已配對的裝置選" : (name.isEmpty() ? addr : name));
         List<String> missing = AutoStart.missing(this);

@@ -8,35 +8,48 @@ import android.os.Build;
 
 /**
  * 手機連上／斷開藍牙裝置時，系統會通知這裡（就算 App 沒開也會）。
- * 如果是使用者選的那台車：連上就開始測速提醒，斷開就準備停止。
+ * 如果是使用者選的那台車：連上就開始測速提醒（和自動播放音樂），斷開就準備停止。
  */
 public class CarBluetoothReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
-        if (!CarSettings.autoStart(context)) return;
+        boolean autoStart = CarSettings.autoStart(context);
+        boolean autoPlay = CarSettings.autoPlay(context);
+        if (!autoStart && !autoPlay) return;
         BluetoothDevice device = device(intent);
         if (device == null || !CarSettings.isCar(context, device.getAddress())) return;
 
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
-            if (AppState.running) {
-                // 短暫斷線又連回來：取消倒數停止。
-                tryStartService(context, SpeedCamService.ACTION_CAR_BACK);
-                return;
+            if (autoPlay) {
+                // 等藍牙音訊接好再播，最多約 9 秒，期間讓系統保留這個接收器。
+                PendingResult pending = goAsync();
+                MusicLink.get(context).autoPlay(pending::finish);
             }
-            if (AutoStart.missing(context).isEmpty()) {
-                try {
-                    SpeedCamService.startFromCar(context);
-                    Notifications.cancelTapToStart(context);
-                    return;
-                } catch (RuntimeException e) {
-                    // Android 不准背景啟動時（例如設定被改掉），改用通知請使用者點一下。
-                }
-            }
-            Notifications.showTapToStart(context);
+            if (autoStart) carConnected(context);
         } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+            if (autoPlay) MusicLink.get(context).carLeft();
+            if (!autoStart) return;
             Notifications.cancelTapToStart(context);
             if (AppState.running) tryStartService(context, SpeedCamService.ACTION_CAR_LEFT);
         }
+    }
+
+    private static void carConnected(Context context) {
+        if (AppState.running) {
+            // 短暫斷線又連回來：取消倒數停止。
+            tryStartService(context, SpeedCamService.ACTION_CAR_BACK);
+            return;
+        }
+        if (AutoStart.missing(context).isEmpty()) {
+            try {
+                SpeedCamService.startFromCar(context);
+                Notifications.cancelTapToStart(context);
+                return;
+            } catch (RuntimeException e) {
+                // Android 不准背景啟動時（例如設定被改掉），改用通知請使用者點一下。
+            }
+        }
+        Notifications.showTapToStart(context);
     }
 
     private static void tryStartService(Context context, String action) {

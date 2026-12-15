@@ -14,6 +14,9 @@ final class CarSettings {
     static String address(Context c) { return prefs(c).getString("address", ""); }
     static String name(Context c) { return prefs(c).getString("name", ""); }
     static boolean autoStart(Context c) { return prefs(c).getBoolean("auto", false); }
+    /** 連上車子藍牙時自動播放 MyMusic。 */
+    static boolean autoPlay(Context c) { return prefs(c).getBoolean("music", false); }
+    static void setAutoPlay(Context c, boolean on) { prefs(c).edit().putBoolean("music", on).apply(); }
 
     static void setCar(Context c, String address, String name) {
         prefs(c).edit().putString("address", address).putString("name", name).apply();

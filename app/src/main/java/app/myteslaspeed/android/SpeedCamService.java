@@ -50,7 +50,7 @@ public class SpeedCamService extends Service implements LocationListener {
     private final SectionTracker section = new SectionTracker();
     private Trip trip;
     private String notificationText = "";
-    private final Runnable stopAfterCarLeft = this::stopSelf;
+    private final Runnable stopAfterCarLeft = () -> { MusicLink.resetAutoPlay(); stopSelf(); };
     private boolean carLeftPending;
 
     static void start(Context context) {

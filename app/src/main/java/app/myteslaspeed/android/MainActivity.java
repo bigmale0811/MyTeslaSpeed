@@ -27,9 +27,11 @@ import java.util.concurrent.Executors;
  * 主畫面：開車時看的儀表。大字車速、速限標誌、前方測速、區間平均。
  * 直放時上下排，橫放（手機架）時左右排。
  */
-public class MainActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
+public class MainActivity extends Activity implements AppState.Listener, AppUpdater.Listener,
+        MusicLink.Listener, VoiceInput.Listener {
     static final String EXTRA_START = "start";
     private static final int REQ_PERMISSIONS = 1;
+    private static final int REQ_MIC = 3;
 
     private TextView status, speed, speedUnit, camChip, camBig, camSub, secAvg, secSub, spoken, startStop;
     private SpeedLimitSign sign;
@@ -37,6 +39,11 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     private ProgressBar secProgress;
     private LinearLayout updCard;
     private TextView updTitle, updNotes, updStatus, updButton;
+    private TextView musicChip, musicTitle, musicArtist, musicPlay, micButton, voiceStatus;
+    private MusicLink music;
+    private VoiceInput voice;
+    private String voiceText = "";
+    private boolean voiceListening;
     private final View.OnClickListener toggle = v -> {
         if (AppState.running) SpeedCamService.stop(this);
         else if (ensurePermissions()) SpeedCamService.start(this);
@@ -126,6 +133,8 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         plp.height = Ui.dp(this, 8);
         secCard.addView(secProgress, plp);
 
+        LinearLayout musicCard = buildMusicCard();
+
         startStop = Ui.bigButton(this, "", Ui.GREEN, toggle);
         TextView trips = Ui.softButton(this, "行程紀錄", v -> startActivity(new Intent(this, TripsActivity.class)));
         spoken = Ui.text(this, "", 13, Ui.MUTED, false);
@@ -149,6 +158,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
             right.setOrientation(LinearLayout.VERTICAL);
             right.addView(camCard, Ui.fullWidth(this, 0));
             right.addView(secCard, Ui.fullWidth(this, 12));
+            right.addView(musicCard, Ui.fullWidth(this, 12));
             right.addView(trips, Ui.fullWidth(this, 12));
             right.addView(spoken);
             ScrollView rs = new ScrollView(this);
@@ -167,6 +177,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
             col.addView(hero, Ui.fullWidth(this, 16));
             col.addView(camCard, Ui.fullWidth(this, 12));
             col.addView(secCard, Ui.fullWidth(this, 12));
+            col.addView(musicCard, Ui.fullWidth(this, 12));
             col.addView(startStop, Ui.fullWidth(this, 16));
             col.addView(trips, Ui.fullWidth(this, 10));
             col.addView(spoken);
@@ -177,6 +188,87 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         setContentView(content);
         Ui.setup(this, content);
         handleStartExtra(getIntent());
+    }
+
+    /** 音樂卡：正在播的歌、上一首／播放／下一首，和一顆大的「按一下說話」。 */
+    private LinearLayout buildMusicCard() {
+        music = MusicLink.get(this);
+        voice = new VoiceInput(this, music, this);
+        LinearLayout card = Ui.card(this);
+        musicChip = Ui.chip(this, "音樂", Ui.TEXT, Ui.SURFACE_2);
+        musicTitle = Ui.text(this, "", 20, Ui.TEXT, true);
+        musicTitle.setSingleLine(true);
+        musicTitle.setEllipsize(TextUtils.TruncateAt.END);
+        musicTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        musicArtist = Ui.text(this, "", 14, Ui.MUTED, false);
+        musicArtist.setSingleLine(true);
+        musicArtist.setEllipsize(TextUtils.TruncateAt.END);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        TextView prev = Ui.softButton(this, "上一首", v -> music.previous());
+        musicPlay = Ui.softButton(this, "播放", v -> music.playPause());
+        TextView next = Ui.softButton(this, "下一首", v -> music.next());
+        int gap = Ui.dp(this, 8);
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, Ui.dp(this, 56), 1);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, Ui.dp(this, 56), 1);
+        b.leftMargin = gap;
+        LinearLayout.LayoutParams c = new LinearLayout.LayoutParams(0, Ui.dp(this, 56), 1);
+        c.leftMargin = gap;
+        controls.addView(prev, a);
+        controls.addView(musicPlay, b);
+        controls.addView(next, c);
+
+        micButton = Ui.bigButton(this, "按一下說話", Ui.BLUE, v -> onMic());
+        voiceStatus = Ui.text(this, "", 14, Ui.MUTED, false);
+        voiceStatus.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), 0, 0);
+
+        card.addView(wrap(musicChip));
+        card.addView(musicTitle);
+        card.addView(musicArtist);
+        card.addView(controls, Ui.fullWidth(this, 14));
+        card.addView(micButton, Ui.fullWidth(this, 10));
+        card.addView(voiceStatus);
+        return card;
+    }
+
+    private void onMic() {
+        if (!voice.listening() && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        voice.toggle();
+    }
+
+    @Override public void onMusicChanged() { runOnUiThread(this::renderMusic); }
+
+    @Override public void onVoiceStatus(String text, boolean listening) {
+        voiceText = text == null ? "" : text;
+        voiceListening = listening;
+        runOnUiThread(this::renderMusic);
+    }
+
+    private void renderMusic() {
+        if (music == null) return;
+        boolean installed = music.installed();
+        if (music.connected()) {
+            Ui.setChip(musicChip, music.playing ? "MyMusic 播放中" : "MyMusic", music.playing ? Ui.GREEN : Ui.TEXT,
+                    music.playing ? Ui.GREEN_BG : Ui.SURFACE_2);
+            musicTitle.setText(music.title.isEmpty() ? "按播放開始聽" : music.title);
+            musicArtist.setText(music.title.isEmpty() ? "會接著播上次的歌，沒有的話播我的最愛" : music.artist);
+        } else {
+            Ui.setChip(musicChip, "音樂", Ui.TEXT, Ui.SURFACE_2);
+            musicTitle.setText(!installed ? "沒有安裝 MyMusic" : music.failed() ? "MyMusic 需要更新" : "連線 MyMusic…");
+            musicArtist.setText(!installed ? "按鍵會控制手機上正在播放的音樂 App"
+                    : music.failed() ? "更新到 0.9.6 以上才能連動和語音點歌，現在按鍵會控制正在播放的 App"
+                    : "");
+        }
+        musicArtist.setVisibility(musicArtist.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        musicPlay.setText(music.connected() && music.playing ? "暫停" : "播放");
+        micButton.setText(voiceListening ? "聆聽中，按一下取消" : "按一下說話");
+        Ui.clickable(micButton, voiceListening ? Ui.RED : Ui.BLUE, 18, v -> onMic());
+        String hint = voiceText.isEmpty() ? "可以說：下一首、暫停、播放、播放周杰倫晴天、播放開車歌單" : voiceText;
+        voiceStatus.setText(hint);
     }
 
     private View wrap(View chip) {
@@ -206,13 +298,24 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         if (AppState.cameraCount < 0) preloadCount();
         AppUpdater.checkIfDue(this);
         AppUpdater.resumeInstallIfAllowed(this);
+        music.setListener(this);
+        music.use("screen");
         render();
+        renderMusic();
     }
 
     @Override protected void onPause() {
         AppState.setListener(null);
         AppUpdater.setListener(null);
+        if (voice.listening()) voice.cancel();
+        music.setListener(null);
+        music.release("screen");
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        voice.destroy();
+        super.onDestroy();
     }
 
     @Override public void onStateChanged() { runOnUiThread(this::render); }
@@ -349,6 +452,11 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_MIC) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) voice.toggle();
+            else onVoiceStatus("需要麥克風權限才能聲控", false);
+            return;
+        }
         if (code != REQ_PERMISSIONS) return;
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             SpeedCamService.start(this);

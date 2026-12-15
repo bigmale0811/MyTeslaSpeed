@@ -17,10 +17,15 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App 內更新：下載新版後交給系統安裝畫面 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 按一下說話：用手機麥克風聽一句聲控指令（只有按下按鈕時才聽） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Android 11 以上要宣告才找得到手機的語音引擎 -->
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <!-- 語音辨識服務，和連動的 MyMusic -->
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <package android:name="app.mymusic.android" />
     </queries>
 
     <application
