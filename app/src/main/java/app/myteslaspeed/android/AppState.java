@@ -11,8 +11,14 @@ final class AppState {
     static volatile long dataUpdatedAt;
     static volatile String dataMessage = "";
     static volatile int speedKmh = -1;
-    static volatile String nextCamera = "";
-    static volatile String sectionText = "";
+    // 前方最近的測速（沒有時 nextDistance 為 -1）
+    static volatile int nextDistance = -1;
+    static volatile int nextLimit;
+    static volatile boolean nextSection;
+    static volatile String nextAddress = "";
+    // 進行中的區間測速
+    static volatile boolean sectionActive;
+    static volatile int sectionAvg, sectionLimit, sectionTraveled, sectionLength = -1;
     static volatile String lastSpoken = "";
 
     private static Listener listener;

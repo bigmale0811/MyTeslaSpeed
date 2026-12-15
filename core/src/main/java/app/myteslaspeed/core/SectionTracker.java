@@ -43,6 +43,8 @@ public final class SectionTracker {
         return t <= 0 ? 0 : (int) Math.round(meters / (t / 1000.0) * 3.6);
     }
     public int traveledMeters() { return (int) meters; }
+    /** 路段長度（公尺），不知道時回傳 -1。 */
+    public int lengthMeters() { return lengthMeters; }
     /** 剩餘距離（公尺），不知道長度時回傳 -1。 */
     public int remainingMeters() { return lengthMeters < 0 ? -1 : Math.max(0, lengthMeters - (int) meters); }
 

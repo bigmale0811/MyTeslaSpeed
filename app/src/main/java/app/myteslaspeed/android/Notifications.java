@@ -24,7 +24,7 @@ final class Notifications {
         PendingIntent pi = PendingIntent.getActivity(c, 2, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(c, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setSmallIcon(R.drawable.ic_stat_speed)
                 .setContentTitle("已連上車子")
                 .setContentText("點一下開始測速提醒（設定還沒完成，手機不讓 App 自己啟動）")
                 .setContentIntent(pi)

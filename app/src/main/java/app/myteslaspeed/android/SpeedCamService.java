@@ -137,7 +137,7 @@ public class SpeedCamService extends Service implements LocationListener {
         PendingIntent stop = PendingIntent.getService(this, 1,
                 new Intent(this, SpeedCamService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setSmallIcon(R.drawable.ic_stat_speed)
                 .setContentTitle("測速提醒執行中")
                 .setContentText(text)
                 .setContentIntent(open)
@@ -225,10 +225,12 @@ public class SpeedCamService extends Service implements LocationListener {
             }
             collectSection();
             AlertEngine.Status s = e.status();
-            AppState.nextCamera = s.next == null ? "" :
-                    s.next.address + "（" + s.distanceMeters + " 公尺，速限 " + s.next.limit + "）";
+            AppState.nextDistance = s.next == null ? -1 : s.distanceMeters;
+            AppState.nextLimit = s.next == null ? 0 : s.next.limit;
+            AppState.nextSection = s.next != null && s.next.section;
+            AppState.nextAddress = s.next == null ? "" : s.next.address;
         }
-        AppState.sectionText = sectionText(now);
+        publishSection(now);
         AppState.changed();
     }
 
@@ -237,15 +239,13 @@ public class SpeedCamService extends Service implements LocationListener {
         if (r != null && trip != null && r.meters >= 300) trip.addSection(r);
     }
 
-    private String sectionText(long now) {
-        if (!section.active()) return "";
-        int limit = section.camera().limit;
-        StringBuilder b = new StringBuilder("區間測速中：平均 ").append(section.averageKmh(now)).append(" km/h");
-        if (limit > 0) b.append("（速限 ").append(limit).append("）");
-        int left = section.remainingMeters();
-        if (left >= 0) b.append("，剩約 ").append(left / 100 / 10.0).append(" 公里");
-        else b.append("，已走 ").append(section.traveledMeters() / 100 / 10.0).append(" 公里");
-        return b.toString();
+    private void publishSection(long now) {
+        AppState.sectionActive = section.active();
+        if (!section.active()) return;
+        AppState.sectionAvg = section.averageKmh(now);
+        AppState.sectionLimit = section.camera().limit;
+        AppState.sectionTraveled = section.traveledMeters();
+        AppState.sectionLength = section.lengthMeters();
     }
 
     private void saveTrip() {
@@ -276,8 +276,10 @@ public class SpeedCamService extends Service implements LocationListener {
         io.shutdownNow();
         AppState.running = false;
         AppState.speedKmh = -1;
-        AppState.nextCamera = "";
-        AppState.sectionText = "";
+        AppState.nextDistance = -1;
+        AppState.nextLimit = 0;
+        AppState.nextAddress = "";
+        AppState.sectionActive = false;
         AppState.changed();
         super.onDestroy();
     }
