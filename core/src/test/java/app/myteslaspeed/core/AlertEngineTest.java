@@ -67,4 +67,27 @@ public class AlertEngineTest {
         assertNotNull(a);
         assertEquals("前方 400 公尺，區間測速，速限 90", a.speech());
     }
+
+    @Test public void recordsPassWithSpeedAtClosestPoint() {
+        AlertEngine e = engine(NORTH);
+        double speed = 72 / 3.6; // 每秒 20 公尺
+        long t = 0;
+        for (double m = 500; m >= -100; m -= 20) {
+            e.update(latSouth(m), NORTH.lon + 0.0002, speed, 0, t);
+            t += 1000;
+        }
+        java.util.List<AlertEngine.Pass> passes = e.pollPasses();
+        assertEquals(1, passes.size());
+        assertEquals(72, passes.get(0).speedKmh);
+        assertTrue(passes.get(0).over());
+        assertTrue(passes.get(0).closestMeters < 30);
+        assertTrue(e.pollPasses().isEmpty());
+    }
+
+    @Test public void quietModeSkipsWhenWellUnderLimit() {
+        AlertEngine e = engine(NORTH);
+        e.setQuiet(true);
+        assertNull("40 遠低於速限 60，不預告", e.update(latSouth(290), NORTH.lon, 40 / 3.6, 0));
+        assertNotNull("加速到 58，接近速限才預告", e.update(latSouth(250), NORTH.lon, 58 / 3.6, 0));
+    }
 }

@@ -35,7 +35,7 @@ public class MainActivity extends Activity implements AppState.Listener {
     private static final int REQ_SETUP = 2;
 
     private TextView speed, next, data, spoken, carStatus;
-    private Button toggle, autoToggle, setup;
+    private Button toggle, autoToggle, setup, beepToggle, quietToggle, duckToggle;
     private Speaker testSpeaker;
 
     @Override protected void onCreate(Bundle state) {
@@ -57,11 +57,21 @@ public class MainActivity extends Activity implements AppState.Listener {
             else if (ensurePermissions()) SpeedCamService.start(this);
         });
         Button update = button("立即更新測速資料", v -> updateData());
-        Button test = button("測試語音（可先播音樂試降音量）", v -> {
+        Button test = button("測試提醒聲音（可先播音樂試降音量）", v -> {
             if (testSpeaker == null) testSpeaker = new Speaker(this);
-            testSpeaker.speak("前方 300 公尺，測速照相，速限 60");
+            testSpeaker.setDuck(AlertSettings.duck(this));
+            String line = "前方 300 公尺，測速照相，速限 60";
+            if (AlertSettings.beep(this)) testSpeaker.beep(false, line); else testSpeaker.speak(line);
+            render();
         });
         Button battery = button("設定：不要限制背景耗電", v -> requestBatteryUnrestricted());
+
+        Button trips = button("行程紀錄", v -> startActivity(new Intent(this, TripsActivity.class)));
+
+        TextView alertTitle = text("提醒方式", 20);
+        beepToggle = button("", v -> { AlertSettings.setBeep(this, !AlertSettings.beep(this)); render(); });
+        quietToggle = button("", v -> { AlertSettings.setQuiet(this, !AlertSettings.quiet(this)); render(); });
+        duckToggle = button("", v -> { AlertSettings.setDuck(this, !AlertSettings.duck(this)); render(); });
 
         TextView carTitle = text("上車自動啟動", 20);
         carStatus = text("", 14);
@@ -78,7 +88,12 @@ public class MainActivity extends Activity implements AppState.Listener {
         root.addView(speed);
         root.addView(next);
         root.addView(toggle);
+        root.addView(trips);
         root.addView(update);
+        root.addView(alertTitle);
+        root.addView(beepToggle);
+        root.addView(quietToggle);
+        root.addView(duckToggle);
         root.addView(test);
         root.addView(battery);
         root.addView(carTitle);
@@ -130,9 +145,16 @@ public class MainActivity extends Activity implements AppState.Listener {
     private void render() {
         toggle.setText(AppState.running ? "停止提醒" : "開始提醒");
         speed.setText(AppState.running && AppState.speedKmh >= 0 ? AppState.speedKmh + " km/h" : "-- km/h");
+        String sec = AppState.sectionText;
         next.setText(AppState.running
                 ? (AppState.nextCamera.isEmpty() ? "前方沒有測速點" : "前方：" + AppState.nextCamera)
+                  + (sec == null || sec.isEmpty() ? "" : "\n" + sec)
                 : "按「開始提醒」後，螢幕關掉也會持續提醒");
+        beepToggle.setText(AlertSettings.beep(this) ? "提醒聲音：短嗶聲（按一下改成語音）" : "提醒聲音：語音（按一下改成短嗶聲）");
+        quietToggle.setText(AlertSettings.quiet(this) ? "播報時機：車速接近速限才報（按一下改成每支都報）"
+                : "播報時機：每支測速都報（按一下改成接近速限才報）");
+        duckToggle.setText(AlertSettings.duck(this) ? "播報時音樂：自動變小聲（按一下改成不變）"
+                : "播報時音樂：不變小聲（按一下改成自動變小聲）");
         StringBuilder d = new StringBuilder();
         if (AppState.cameraCount >= 0) d.append("測速點 ").append(AppState.cameraCount).append(" 筆");
         if (AppState.dataUpdatedAt > 0)

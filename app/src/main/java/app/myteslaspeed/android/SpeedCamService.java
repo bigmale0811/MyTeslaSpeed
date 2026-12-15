@@ -26,6 +26,8 @@ import java.util.concurrent.Executors;
 import app.myteslaspeed.core.AlertEngine;
 import app.myteslaspeed.core.Camera;
 import app.myteslaspeed.core.CameraIndex;
+import app.myteslaspeed.core.SectionTracker;
+import app.myteslaspeed.core.Trip;
 
 /** 前景服務：持續用 GPS 定位，比對前方測速點並語音提醒。螢幕關掉也會繼續。 */
 public class SpeedCamService extends Service implements LocationListener {
@@ -45,6 +47,8 @@ public class SpeedCamService extends Service implements LocationListener {
     private CameraRepository repository;
     private volatile AlertEngine engine;
     private Location previous;
+    private final SectionTracker section = new SectionTracker();
+    private Trip trip;
     private String notificationText = "";
     private final Runnable stopAfterCarLeft = this::stopSelf;
     private boolean carLeftPending;
@@ -103,6 +107,7 @@ public class SpeedCamService extends Service implements LocationListener {
         }
         if (!AppState.running) {
             AppState.running = true;
+            trip = new Trip(System.currentTimeMillis());
             loadCameras();
             startLocation();
             if (ACTION_FROM_CAR.equals(action)) speaker.speak("已連上車子，開始測速提醒");
@@ -198,15 +203,64 @@ public class SpeedCamService extends Service implements LocationListener {
         if (Double.isNaN(speed)) speed = 0;
         AppState.speedKmh = (int) Math.round(speed * 3.6);
 
+        long now = loc.getTime();
+        double lat = loc.getLatitude(), lon = loc.getLongitude();
+        if (trip != null) trip.addFix(now, lat, lon, speed, loc.hasAccuracy() ? loc.getAccuracy() : 0f);
+        speaker.setDuck(AlertSettings.duck(this));
+
         AlertEngine e = engine;
         if (e != null) {
-            AlertEngine.Alert alert = e.update(loc.getLatitude(), loc.getLongitude(), speed, heading);
-            if (alert != null) speaker.speak(alert.speech());
+            e.setQuiet(AlertSettings.quiet(this));
+            AlertEngine.Alert alert = e.update(lat, lon, speed, heading, now);
+            if (alert != null) {
+                if (AlertSettings.beep(this)) speaker.beep(alert.kind == AlertEngine.Kind.OVERSPEED, alert.speech());
+                else speaker.speak(alert.speech());
+            }
+            SectionTracker.Event ev = section.onFix(now, lat, lon);
+            if (ev != null) speaker.speakNext(ev.speech);
+            for (AlertEngine.Pass p : e.pollPasses()) {
+                if (trip != null) trip.addPass(p);
+                ev = section.onPass(p.camera, now, lat, lon);
+                if (ev != null) speaker.speakNext(ev.speech);
+            }
+            collectSection();
             AlertEngine.Status s = e.status();
             AppState.nextCamera = s.next == null ? "" :
                     s.next.address + "（" + s.distanceMeters + " 公尺，速限 " + s.next.limit + "）";
         }
+        AppState.sectionText = sectionText(now);
         AppState.changed();
+    }
+
+    private void collectSection() {
+        SectionTracker.Result r = section.pollResult();
+        if (r != null && trip != null && r.meters >= 300) trip.addSection(r);
+    }
+
+    private String sectionText(long now) {
+        if (!section.active()) return "";
+        int limit = section.camera().limit;
+        StringBuilder b = new StringBuilder("區間測速中：平均 ").append(section.averageKmh(now)).append(" km/h");
+        if (limit > 0) b.append("（速限 ").append(limit).append("）");
+        int left = section.remainingMeters();
+        if (left >= 0) b.append("，剩約 ").append(left / 100 / 10.0).append(" 公里");
+        else b.append("，已走 ").append(section.traveledMeters() / 100 / 10.0).append(" 公里");
+        return b.toString();
+    }
+
+    private void saveTrip() {
+        Trip t = trip;
+        trip = null;
+        if (t == null) return;
+        section.stop(System.currentTimeMillis());
+        SectionTracker.Result r = section.pollResult();
+        if (r != null && r.meters >= 300) t.addSection(r);
+        if (!t.worthSaving()) return;
+        try {
+            new TripStore(this).save(t);
+        } catch (Exception ex) {
+            AppState.dataMessage = "行程紀錄存檔失敗：" + ex.getMessage();
+        }
     }
 
     // 舊版 Android 需要這幾個方法
@@ -217,11 +271,13 @@ public class SpeedCamService extends Service implements LocationListener {
     @Override public void onDestroy() {
         main.removeCallbacks(stopAfterCarLeft);
         locations.removeUpdates(this);
+        saveTrip();
         speaker.shutdown();
         io.shutdownNow();
         AppState.running = false;
         AppState.speedKmh = -1;
         AppState.nextCamera = "";
+        AppState.sectionText = "";
         AppState.changed();
         super.onDestroy();
     }

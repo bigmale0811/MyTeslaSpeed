@@ -12,6 +12,7 @@ final class AppState {
     static volatile String dataMessage = "";
     static volatile int speedKmh = -1;
     static volatile String nextCamera = "";
+    static volatile String sectionText = "";
     static volatile String lastSpoken = "";
 
     private static Listener listener;
