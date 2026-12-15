@@ -31,6 +31,13 @@ jobs:
           VERSION=$(grep -oP "versionName '\K[^']+" app/build.gradle)
           TAG="v${VERSION}-build${GITHUB_RUN_NUMBER}"
           APK="MyTeslaSpeed-${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
+          CODE=$(grep -oP "versionCode \K[0-9]+" app/build.gradle)
           cp app/build/outputs/apk/debug/app-debug.apk "$APK"
-          gh release create "$TAG" "$APK" --title "MyTeslaSpeed ${VERSION}（第 ${GITHUB_RUN_NUMBER} 次編譯）" \
-            --notes "手機開啟這一頁，點 ${APK} 下載後安裝。" --latest
+          # App 內更新讀這個檔案判斷有沒有新版
+          jq -n --argjson code "$CODE" --arg name "$VERSION" --arg tag "$TAG" --arg apk "$APK" \
+            --arg sha "$(sha256sum "$APK" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$APK")" \
+            --arg notes "$(cat app/release-notes.txt 2>/dev/null)" \
+            '{versionCode:$code, versionName:$name, tag:$tag, apk:$apk, sha256:$sha, size:$size, notes:$notes}' > latest.json
+          cat latest.json
+          gh release create "$TAG" "$APK" latest.json --title "MyTeslaSpeed ${VERSION}（第 ${GITHUB_RUN_NUMBER} 次編譯）" \
+            --notes "手機開啟這一頁，點 ${APK} 下載後安裝。$(cat app/release-notes.txt 2>/dev/null)" --latest

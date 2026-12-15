@@ -26,10 +26,10 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 
 /** 設定頁：提醒方式、上車自動啟動、測速資料、耗電。 */
-public class SettingsActivity extends Activity implements AppState.Listener {
+public class SettingsActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
     private static final int REQ_SETUP = 2;
 
-    private Ui.Row beep, quiet, duck, test, auto, car, setup, data, battery;
+    private Ui.Row beep, quiet, duck, test, auto, car, setup, data, battery, version, install;
     private Speaker testSpeaker;
 
     @Override protected void onCreate(Bundle state) {
@@ -76,6 +76,12 @@ public class SettingsActivity extends Activity implements AppState.Listener {
         root.addView(Ui.sectionTitle(this, "資料與電池"));
         root.addView(Ui.group(this, data.view, battery.view));
 
+        version = new Ui.Row(this, "檢查更新", false, v -> AppUpdater.checkNow(this));
+        install = new Ui.Row(this, "下載並更新", false, v -> AppUpdater.downloadAndInstall(this));
+        root.addView(Ui.sectionTitle(this, "版本"));
+        root.addView(Ui.group(this, version.view));
+        root.addView(Ui.group(this, install.view), Ui.fullWidth(this, 10));
+
         TextView note = Ui.text(this,
                 "耗電：只有「提醒中」才會用 GPS。開了上車自動啟動，App 平常不會在背景跑，"
                         + "只是等手機通知「連上車子藍牙」，幾乎不耗電；下車斷線 1 分鐘後自動停止。"
@@ -95,11 +101,14 @@ public class SettingsActivity extends Activity implements AppState.Listener {
     @Override protected void onResume() {
         super.onResume();
         AppState.setListener(this);
+        AppUpdater.setListener(this);
+        AppUpdater.resumeInstallIfAllowed(this);
         render();
     }
 
     @Override protected void onPause() {
         AppState.setListener(null);
+        AppUpdater.setListener(null);
         super.onPause();
     }
 
@@ -110,7 +119,19 @@ public class SettingsActivity extends Activity implements AppState.Listener {
 
     @Override public void onStateChanged() { runOnUiThread(this::render); }
 
+    @Override public void onUpdateChanged() { runOnUiThread(this::render); }
+
     private void render() {
+        AppUpdater.Release r = AppUpdater.available;
+        String st = AppUpdater.status == null ? "" : AppUpdater.status;
+        version.setSubtitle("目前版本 " + AppUpdater.installedName(this) + (st.isEmpty() ? "" : "　" + st));
+        ((android.view.View) install.view.getParent()).setVisibility(r == null ? android.view.View.GONE : android.view.View.VISIBLE);
+        if (r != null) {
+            int p = AppUpdater.progress;
+            install.title.setText(p >= 0 ? "下載中 " + p + "%" : "下載並更新到 " + r.versionName);
+            install.title.setTextColor(Ui.BLUE);
+            install.setSubtitle(r.notes);
+        }
         beep.setChecked(AlertSettings.beep(this));
         quiet.setChecked(AlertSettings.quiet(this));
         duck.setChecked(AlertSettings.duck(this));

@@ -27,7 +27,7 @@ import java.util.concurrent.Executors;
  * 主畫面：開車時看的儀表。大字車速、速限標誌、前方測速、區間平均。
  * 直放時上下排，橫放（手機架）時左右排。
  */
-public class MainActivity extends Activity implements AppState.Listener {
+public class MainActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
     static final String EXTRA_START = "start";
     private static final int REQ_PERMISSIONS = 1;
 
@@ -35,6 +35,8 @@ public class MainActivity extends Activity implements AppState.Listener {
     private SpeedLimitSign sign;
     private LinearLayout camCard, secCard;
     private ProgressBar secProgress;
+    private LinearLayout updCard;
+    private TextView updTitle, updNotes, updStatus, updButton;
     private final View.OnClickListener toggle = v -> {
         if (AppState.running) SpeedCamService.stop(this);
         else if (ensurePermissions()) SpeedCamService.start(this);
@@ -59,6 +61,23 @@ public class MainActivity extends Activity implements AppState.Listener {
         header.addView(status, chipLp);
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         header.addView(settings);
+
+        // 新版本提示（沒在提醒時才顯示，不打擾開車）
+        updCard = Ui.card(this);
+        updCard.setBackground(Ui.rounded(this, 0xFF15233D, 20));
+        updTitle = Ui.text(this, "", 18, Ui.TEXT, true);
+        updNotes = Ui.text(this, "", 14, Ui.MUTED, false);
+        updNotes.setPadding(0, Ui.dp(this, 6), 0, 0);
+        updStatus = Ui.text(this, "", 13, Ui.BLUE, false);
+        updStatus.setPadding(0, Ui.dp(this, 6), 0, 0);
+        updButton = Ui.bigButton(this, "下載並更新", Ui.BLUE, v -> AppUpdater.downloadAndInstall(this));
+        updButton.setTextSize(17);
+        updButton.setMinHeight(Ui.dp(this, 52));
+        updCard.addView(updTitle);
+        updCard.addView(updNotes);
+        updCard.addView(updStatus);
+        updCard.addView(updButton, Ui.fullWidth(this, 12));
+        updCard.setVisibility(View.GONE);
 
         // 車速＋速限
         LinearLayout hero = Ui.card(this);
@@ -120,6 +139,7 @@ public class MainActivity extends Activity implements AppState.Listener {
             LinearLayout left = new LinearLayout(this);
             left.setOrientation(LinearLayout.VERTICAL);
             left.addView(header);
+            left.addView(updCard, Ui.fullWidth(this, 12));
             LinearLayout.LayoutParams heroLp = Ui.fullWidth(this, 12);
             heroLp.height = 0;
             heroLp.weight = 1;
@@ -143,6 +163,7 @@ public class MainActivity extends Activity implements AppState.Listener {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(pad, pad, pad, pad * 2);
             col.addView(header);
+            col.addView(updCard, Ui.fullWidth(this, 12));
             col.addView(hero, Ui.fullWidth(this, 16));
             col.addView(camCard, Ui.fullWidth(this, 12));
             col.addView(secCard, Ui.fullWidth(this, 12));
@@ -181,18 +202,42 @@ public class MainActivity extends Activity implements AppState.Listener {
     @Override protected void onResume() {
         super.onResume();
         AppState.setListener(this);
+        AppUpdater.setListener(this);
         if (AppState.cameraCount < 0) preloadCount();
+        AppUpdater.checkIfDue(this);
+        AppUpdater.resumeInstallIfAllowed(this);
         render();
     }
 
     @Override protected void onPause() {
         AppState.setListener(null);
+        AppUpdater.setListener(null);
         super.onPause();
     }
 
     @Override public void onStateChanged() { runOnUiThread(this::render); }
 
+    @Override public void onUpdateChanged() { runOnUiThread(this::render); }
+
+    private void renderUpdate() {
+        AppUpdater.Release r = AppUpdater.available;
+        if (r == null || AppState.running) { updCard.setVisibility(View.GONE); return; }
+        updCard.setVisibility(View.VISIBLE);
+        updTitle.setText("有新版本 " + r.versionName + "（目前 " + AppUpdater.installedName(this) + "）");
+        updNotes.setText(r.notes);
+        updNotes.setVisibility(r.notes.isEmpty() ? View.GONE : View.VISIBLE);
+        String st = AppUpdater.status;
+        boolean showStatus = st != null && !st.isEmpty() && !st.startsWith("有新版本");
+        updStatus.setText(showStatus ? st : "");
+        updStatus.setVisibility(showStatus ? View.VISIBLE : View.GONE);
+        int p = AppUpdater.progress;
+        updButton.setText(p >= 0 ? "下載中 " + p + "%" : AppUpdater.busy ? "請稍候…" : "下載並更新");
+        updButton.setEnabled(!AppUpdater.busy);
+        updButton.setAlpha(AppUpdater.busy ? 0.6f : 1f);
+    }
+
     private void render() {
+        renderUpdate();
         boolean running = AppState.running;
         // 提醒中時畫面保持亮著，放在手機架上當儀表用。
         if (running) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
