@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 依目前位置、車速、行進方向決定要不要播報。
  * 規則：測速點要在車頭前方、拍攝方向和行車方向相符；
- * 遠距（依車速約 15 秒前，最少 300 公尺）先預告一次，近距 150 公尺內若超速再提醒一次。
+ * 一般道路 500 公尺、國道和快速道路 1 公里先預告一次，近距 150 公尺內若超速再提醒一次。
  */
 public final class AlertEngine {
     public enum Kind { APPROACH, OVERSPEED }
@@ -24,10 +24,11 @@ public final class AlertEngine {
         }
         public String speech() {
             int d = Math.max(50, (distanceMeters + 25) / 50 * 50);
-            String what = camera.section ? "區間測速" : "測速照相";
+            String what = camera.road.spoken + (camera.section ? "區間測速" : "測速照相");
             String lim = camera.limit > 0 ? "，速限 " + camera.limit : "";
             if (kind == Kind.OVERSPEED) return "請減速，目前 " + speedKmh + "，速限 " + camera.limit;
-            return "前方 " + d + " 公尺，" + what + lim;
+            String far = d >= 1000 ? "1 公里" : d + " 公尺";
+            return "前方 " + far + "，" + what + lim;
         }
     }
 
@@ -120,7 +121,7 @@ public final class AlertEngine {
             tracking.put(best.key(), new Tracking(best));
 
         int speedKmh = (int) Math.round(speedMs * 3.6);
-        double approachDist = Math.max(300, speedMs * 15);
+        double approachDist = best.road.approachMeters(best.limit);
         int stage = announced.getOrDefault(best.key(), 0);
         boolean worthSaying = !quiet || best.limit <= 0 || speedKmh >= best.limit - QUIET_MARGIN;
         if (stage < 1 && bestDist <= approachDist && worthSaying) {

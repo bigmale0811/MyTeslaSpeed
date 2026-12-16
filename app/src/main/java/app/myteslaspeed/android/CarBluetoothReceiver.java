@@ -1,6 +1,7 @@
 package app.myteslaspeed.android;
 
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -9,10 +10,20 @@ import android.os.Build;
 /**
  * 手機連上／斷開藍牙裝置時，系統會通知這裡（就算 App 沒開也會）。
  * 如果是使用者選的那台車：連上就開始測速提醒（和自動播放音樂），斷開就準備停止。
+ * 除了「藍牙連線」通知，也聽「通話」和「音樂」藍牙接好的通知，有些手機只送其中一種。
  */
 public class CarBluetoothReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
+        boolean connected, disconnected;
+        if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) { connected = true; disconnected = false; }
+        else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) { connected = false; disconnected = true; }
+        else {
+            // 音樂或通話藍牙只拿來補「連上」；離開車子一律看藍牙連線真的斷了才算。
+            connected = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED;
+            disconnected = false;
+        }
+        if (!connected && !disconnected) return;
         boolean autoStart = CarSettings.autoStart(context);
         boolean autoPlay = CarSettings.autoPlay(context);
         if (!autoStart && !autoPlay) return;
@@ -23,15 +34,18 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
                 CarSettings.log(context, "連上別的藍牙裝置（" + name(device) + "），不是選的車");
             return;
         }
+        if (!CarSettings.firstNotice(context, connected)) return;
 
-        if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
+        if (connected) {
+            CarSettings.setStoppedInCar(context, false);
             if (autoPlay) {
                 // 等藍牙音訊接好再播，最多約 9 秒，期間讓系統保留這個接收器。
                 PendingResult pending = goAsync();
                 MusicLink.get(context).autoPlay(pending::finish);
             }
             if (autoStart) carConnected(context);
-        } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
+        } else {
+            CarSettings.setStoppedInCar(context, false);
             if (autoPlay) MusicLink.get(context).carLeft();
             if (!autoStart) return;
             Notifications.cancelTapToStart(context);

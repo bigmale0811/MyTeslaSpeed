@@ -26,6 +26,21 @@ final class CarSettings {
 
     static String lastEvent(Context c) { return prefs(c).getString("last_event", ""); }
 
+    /** 同一次連車，系統可能從好幾個管道通知；1 分鐘內重複的就不再處理。 */
+    static boolean firstNotice(Context c, boolean connected) {
+        String key = connected ? "seen_on" : "seen_off";
+        long now = System.currentTimeMillis();
+        long last = prefs(c).getLong(key, 0);
+        if (now - last < 60_000 && now >= last) return false;
+        prefs(c).edit().putLong(key, now).remove(connected ? "seen_off" : "seen_on").apply();
+        return true;
+    }
+
+    /** 在車上手動按了停止：這次連車就不要因為打開 App 又自己開始。 */
+    static void setStoppedInCar(Context c, boolean on) { prefs(c).edit().putBoolean("stopped_in_car", on).apply(); }
+
+    static boolean stoppedInCar(Context c) { return prefs(c).getBoolean("stopped_in_car", false); }
+
     static void setCar(Context c, String address, String name) {
         prefs(c).edit().putString("address", address).putString("name", name).apply();
     }

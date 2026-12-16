@@ -45,8 +45,10 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     private String voiceText = "";
     private boolean voiceListening;
     private final View.OnClickListener toggle = v -> {
-        if (AppState.running) SpeedCamService.stop(this);
-        else if (ensurePermissions()) SpeedCamService.start(this);
+        if (AppState.running) {
+            SpeedCamService.stop(this);
+            CarSettings.setStoppedInCar(this, true);
+        } else if (ensurePermissions()) SpeedCamService.start(this);
     };
 
     @Override protected void onCreate(Bundle state) {
@@ -302,6 +304,19 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         music.use("screen");
         render();
         renderMusic();
+        startIfInCar();
+    }
+
+    /** 打開 App 時如果車子藍牙已經連著（例如上車時系統沒通知到），直接開始提醒。 */
+    private void startIfInCar() {
+        if (AppState.running || !CarSettings.autoStart(this) || CarSettings.stoppedInCar(this)) return;
+        if (CarSettings.address(this).isEmpty() || !AutoStart.hasBluetooth(this) || !AutoStart.hasFineLocation(this)) return;
+        CarCheck.isCarConnected(this, yes -> runOnUiThread(() -> {
+            if (!yes || AppState.running || isFinishing()) return;
+            CarSettings.log(this, "打開 App 時車子已連著，已開始提醒（上車時沒收到系統通知）");
+            Notifications.cancelTapToStart(this);
+            SpeedCamService.start(this);
+        }));
     }
 
     @Override protected void onPause() {

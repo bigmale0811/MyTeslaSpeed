@@ -10,9 +10,16 @@ public final class Camera {
     public final int limit;
     public final boolean section;
     public final String directionText;
+    /** 推測的道路種類（國道、快速道路、高架、平面、一般道路）。 */
+    public final RoadType road;
 
     public Camera(String city, String address, double lat, double lon, double[] headings,
                   int limit, boolean section, String directionText) {
+        this(city, address, lat, lon, headings, limit, section, directionText, "");
+    }
+
+    public Camera(String city, String address, double lat, double lon, double[] headings,
+                  int limit, boolean section, String directionText, String dept) {
         this.city = city;
         this.address = address;
         this.lat = lat;
@@ -21,6 +28,7 @@ public final class Camera {
         this.limit = limit;
         this.section = section;
         this.directionText = directionText;
+        this.road = RoadType.classify(address, dept, limit);
     }
 
     public boolean anyDirection() { return headings.length == 0; }

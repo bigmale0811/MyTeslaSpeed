@@ -25,6 +25,7 @@ public final class CameraCsvParser {
         for (int i = 0; i < cols.size(); i++) idx.put(cols.get(i).trim(), i);
         int cCity = col(idx, "CityName"), cAddr = col(idx, "Address"), cLon = col(idx, "Longitude"),
             cLat = col(idx, "Latitude"), cDir = col(idx, "direct"), cLimit = col(idx, "limit");
+        int cDept = idx.getOrDefault("DeptNm", -1);
         List<Camera> out = new ArrayList<>();
         String line;
         while ((line = in.readLine()) != null) {
@@ -40,7 +41,7 @@ public final class CameraCsvParser {
                 int limit = DirectionParser.parseLimit(get(f, cLimit));
                 boolean section = dir.contains("區間") || get(f, cAddr).contains("區間");
                 out.add(new Camera(get(f, cCity), get(f, cAddr), lat, lon,
-                        DirectionParser.parse(dir), limit, section, dir));
+                        DirectionParser.parse(dir), limit, section, dir, cDept < 0 ? "" : get(f, cDept)));
             } catch (NumberFormatException ignored) {
                 // 座標不完整的資料跳過
             }
