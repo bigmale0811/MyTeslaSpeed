@@ -29,6 +29,8 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
     private static final int REQ_SETUP = 2;
 
+    private static final int REQ_MIC = 4;
+    private Ui.Row wake, wakeModel;
     private Ui.Row beep, quiet, duck, pip, test, auto, car, setup, autoPlay, musicApp, data, battery, version, install;
     private Speaker testSpeaker;
 
@@ -88,6 +90,13 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         root.addView(Ui.sectionTitle(this, "音樂"));
         root.addView(Ui.group(this, autoPlay.view, musicApp.view));
 
+        wake = new Ui.Row(this, "說「" + WakeWord.PHRASE + "」就能聲控（試用）", true, v -> toggleWake());
+        wakeModel = new Ui.Row(this, "離線語音模型", false, v -> {
+            if (!VoskModel.ready(this) && VoskModel.progress < 0) VoskModel.download(this);
+        });
+        root.addView(Ui.sectionTitle(this, "喚醒詞"));
+        root.addView(Ui.group(this, wake.view, wakeModel.view));
+
         data = new Ui.Row(this, "立即更新測速資料", false, v -> updateData());
         battery = new Ui.Row(this, "不限制背景耗電", false, v -> requestBatteryUnrestricted());
         root.addView(Ui.sectionTitle(this, "資料與電池"));
@@ -115,8 +124,22 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         Ui.setup(this, scroll);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        AppState.screenStarted();
+    }
+
+    @Override protected void onStop() {
+        AppState.screenStopped();
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        VoskModel.setOnChange(() -> runOnUiThread(() -> {
+            if (VoskModel.progress < 0 && VoskModel.ready(this)) SpeedCamService.refreshMic(this);
+            render();
+        }));
         AppState.setListener(this);
         AppUpdater.setListener(this);
         AppUpdater.resumeInstallIfAllowed(this);
@@ -124,7 +147,8 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
     }
 
     @Override protected void onPause() {
-        AppState.setListener(null);
+        VoskModel.setOnChange(null);
+        AppState.clearListener(this);
         AppUpdater.setListener(null);
         super.onPause();
     }
@@ -153,6 +177,7 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         quiet.setChecked(AlertSettings.quiet(this));
         duck.setChecked(AlertSettings.duck(this));
         pip.setChecked(AlertSettings.pip(this));
+        renderWake();
 
         auto.setChecked(CarSettings.autoStart(this));
         auto.setSubtitle("連上就開始提醒，斷線 1 分鐘後停止");
@@ -234,8 +259,48 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_SETUP);
     }
 
+    private void toggleWake() {
+        boolean on = !AlertSettings.wake(this);
+        if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        setWake(on);
+    }
+
+    private void setWake(boolean on) {
+        AlertSettings.setWake(this, on);
+        if (on && !VoskModel.ready(this)) VoskModel.download(this);
+        SpeedCamService.refreshMic(this);
+        render();
+    }
+
+    private void renderWake() {
+        boolean on = AlertSettings.wake(this);
+        wake.setChecked(on);
+        String sub;
+        if (!on) sub = "提醒中一直用手機麥克風聽這一句，聽到嗶一聲再說指令；不用網路，但會多耗一些電";
+        else if (!VoskModel.ready(this)) sub = "要先下載下面的離線語音模型";
+        else if (!AppState.running) sub = "開始提醒後就會聽";
+        else if (!AppState.micReady) sub = "連上車子自動開始時 Android 不准背景用麥克風，打開一次 App 就會開始聽";
+        else if (WakeWord.listening()) sub = "正在聽「" + WakeWord.PHRASE + "」";
+        else sub = AppState.wakeMessage.isEmpty() ? "準備中…" : AppState.wakeMessage;
+        wake.setSubtitle(sub);
+        String model;
+        if (VoskModel.progress >= 0) model = "下載中 " + VoskModel.progress + "%";
+        else if (VoskModel.ready(this)) model = "已下載，存在手機裡";
+        else model = (VoskModel.message.isEmpty() ? "" : VoskModel.message + "\n")
+                + "按一下下載，約 " + VoskModel.APPROX_MB + " MB，建議用 Wi-Fi";
+        wakeModel.setSubtitle(model);
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_MIC) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) setWake(true);
+            else Toast.makeText(this, "需要麥克風權限才能用喚醒詞", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (code != REQ_SETUP) return;
         boolean denied = results.length == 0;
         for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) denied = true;

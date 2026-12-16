@@ -6,8 +6,10 @@ android {
         applicationId 'app.myteslaspeed.android'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.8.0'
+        versionCode 10
+        versionName '0.9.0'
+        // 喚醒詞的離線語音辨識只放手機常見的兩種處理器，APK 比較小。
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
     // 固定的簽章：每次自動編譯出來的 APK 都能直接覆蓋安裝，不用先移除舊版。
     signingConfigs {
@@ -25,4 +27,7 @@ android {
 }
 dependencies {
     implementation project(':core')
+    // 喚醒詞：Vosk 離線語音辨識（Apache 2.0）
+    implementation 'com.alphacephei:vosk-android:0.3.47@aar'
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
 }

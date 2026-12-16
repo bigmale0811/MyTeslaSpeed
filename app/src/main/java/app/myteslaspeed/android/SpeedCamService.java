@@ -35,6 +35,15 @@ public class SpeedCamService extends Service implements LocationListener {
     static final String ACTION_FROM_CAR = "app.myteslaspeed.FROM_CAR";
     static final String ACTION_CAR_LEFT = "app.myteslaspeed.CAR_LEFT";
     static final String ACTION_CAR_BACK = "app.myteslaspeed.CAR_BACK";
+    /** 畫面在前景時請服務拿麥克風（喚醒詞要用）；喚醒詞關掉時放掉。 */
+    static final String ACTION_MIC = "app.myteslaspeed.MIC";
+
+    static void refreshMic(Context context) {
+        if (!AppState.running) return;
+        try {
+            context.startService(new Intent(context, SpeedCamService.class).setAction(ACTION_MIC));
+        } catch (RuntimeException ignored) {}
+    }
     /** 藍牙斷線後等多久才停止，避免途中短暫斷線就把提醒關掉。 */
     private static final long CAR_LEFT_GRACE_MS = 60_000L;
     private static final String CHANNEL = "speedcam";
@@ -83,6 +92,19 @@ public class SpeedCamService extends Service implements LocationListener {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ACTION_MIC.equals(action)) {
+            if (!AppState.running) { stopSelf(startId); return START_NOT_STICKY; }
+            if (!WakeWord.canRun(this)) {
+                WakeWord.stop();
+                return START_NOT_STICKY;
+            }
+            if (!AppState.micReady) {
+                try { startInForeground(statusText()); } catch (RuntimeException ignored) {}
+            }
+            if (AppState.micReady) WakeWord.start(this, speaker);
+            AppState.changed();
+            return START_NOT_STICKY;
+        }
         if (ACTION_CAR_LEFT.equals(action) || ACTION_CAR_BACK.equals(action)) {
             // 只對正在執行的服務有意義；沒在執行就直接結束。
             if (!AppState.running) { stopSelf(startId); return START_NOT_STICKY; }
@@ -114,6 +136,7 @@ public class SpeedCamService extends Service implements LocationListener {
             loadCameras();
             startLocation();
             if (ACTION_FROM_CAR.equals(action)) speaker.speak("已連上車子，開始測速提醒");
+            if (AppState.micReady) WakeWord.start(this, speaker);
             AppState.changed();
         }
         // 被系統關掉時不自動重啟：背景重啟定位服務在新版 Android 會被擋。
@@ -122,8 +145,26 @@ public class SpeedCamService extends Service implements LocationListener {
 
     private void startInForeground(String text) {
         Notification n = buildNotification(text);
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-        else startForeground(NOTIFICATION_ID, n);
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTIFICATION_ID, n); return; }
+        // 麥克風只有畫面在前景時 Android 才准拿；從背景（連上車子）開始時先只用定位。
+        boolean mic = Build.VERSION.SDK_INT >= 30 && AppState.uiVisible && WakeWord.canRun(this);
+        if (mic) {
+            try {
+                startForeground(NOTIFICATION_ID, n,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                AppState.micReady = true;
+                return;
+            } catch (RuntimeException e) {
+                AppState.wakeMessage = "Android 不准用麥克風：" + e.getClass().getSimpleName();
+            }
+        }
+        startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        AppState.micReady = false;
+    }
+
+    private String statusText() {
+        if (carLeftPending) return "已離開車子，1 分鐘後自動停止";
+        return AppState.cameraCount >= 0 ? "測速點 " + AppState.cameraCount + " 筆" : "準備中…";
     }
 
     private void cancelCarLeft() {
@@ -272,6 +313,8 @@ public class SpeedCamService extends Service implements LocationListener {
     @Override public void onProviderDisabled(String provider) {}
 
     @Override public void onDestroy() {
+        WakeWord.stop();
+        AppState.micReady = false;
         main.removeCallbacks(stopAfterCarLeft);
         locations.removeUpdates(this);
         saveTrip();

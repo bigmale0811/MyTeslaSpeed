@@ -248,6 +248,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             return;
         }
+        if (!voice.listening()) WakeWord.hold(true);
         voice.toggle();
     }
 
@@ -256,6 +257,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     @Override public void onVoiceStatus(String text, boolean listening) {
         voiceText = text == null ? "" : text;
         voiceListening = listening;
+        if (!listening) WakeWord.hold(false);
         runOnUiThread(this::renderMusic);
     }
 
@@ -278,7 +280,9 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         musicPlay.setText(music.connected() && music.playing ? "暫停" : "播放");
         micButton.setText(voiceListening ? "聆聽中，按一下取消" : "按一下說話");
         Ui.clickable(micButton, voiceListening ? Ui.RED : Ui.BLUE, 18, v -> onMic());
-        String hint = voiceText.isEmpty() ? "可以說：下一首、暫停、播放、播放周杰倫晴天、播放開車歌單" : voiceText;
+        String hint = !voiceText.isEmpty() ? voiceText
+                : WakeWord.listening() ? "也可以直接說「你好小特」，嗶一聲後說：下一首、暫停、播放周杰倫晴天"
+                : "可以說：下一首、暫停、播放、播放周杰倫晴天、播放開車歌單";
         voiceStatus.setText(hint);
     }
 
@@ -304,12 +308,16 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
 
     @Override protected void onStart() {
         super.onStart();
+        AppState.screenStarted();
         AppState.setListener(this);
+        // 連上車子時從背景開始的話還沒拿到麥克風；現在畫面在前景，補拿給喚醒詞用。
+        if (AppState.running && !AppState.micReady && WakeWord.canRun(this)) SpeedCamService.refreshMic(this);
         render();
     }
 
     @Override protected void onStop() {
-        AppState.setListener(null);
+        AppState.clearListener(this);
+        AppState.screenStopped();
         super.onStop();
     }
 
@@ -438,6 +446,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         startStop.setText(running ? "停止提醒" : "開始提醒");
         Ui.clickable(startStop, running ? Ui.RED : Ui.GREEN, 18, toggle);
 
+        renderMusic();
         String last = AppState.lastSpoken;
         spoken.setText(last == null || last.isEmpty() ? "" : "最近播報：" + last);
     }
@@ -591,7 +600,10 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
         if (code == REQ_MIC) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) voice.toggle();
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                WakeWord.hold(true);
+                voice.toggle();
+            }
             else onVoiceStatus("需要麥克風權限才能聲控", false);
             return;
         }

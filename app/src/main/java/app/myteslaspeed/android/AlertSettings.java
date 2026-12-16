@@ -22,6 +22,10 @@ final class AlertSettings {
     static boolean pip(Context c) { return prefs(c).getBoolean("pip", true); }
     static void setPip(Context c, boolean v) { prefs(c).edit().putBoolean("pip", v).apply(); }
 
+    /** true：提醒中聽喚醒詞「你好小特」。 */
+    static boolean wake(Context c) { return prefs(c).getBoolean("wake", false); }
+    static void setWake(Context c, boolean v) { prefs(c).edit().putBoolean("wake", v).apply(); }
+
     static void setBeep(Context c, boolean v) { prefs(c).edit().putBoolean("beep", v).apply(); }
     static void setQuiet(Context c, boolean v) { prefs(c).edit().putBoolean("quiet", v).apply(); }
     static void setDuck(Context c, boolean v) { prefs(c).edit().putBoolean("duck", v).apply(); }
