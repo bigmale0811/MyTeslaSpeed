@@ -2,6 +2,7 @@ package app.myteslaspeed.android;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -10,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.util.Rational;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -44,6 +46,11 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     private VoiceInput voice;
     private String voiceText = "";
     private boolean voiceListening;
+    private View content;
+    private boolean builtLand, inPip;
+    private LinearLayout pipView;
+    private TextView pipSpeed, pipCam;
+    private SpeedLimitSign pipSign;
     private final View.OnClickListener toggle = v -> {
         if (AppState.running) {
             SpeedCamService.stop(this);
@@ -54,6 +61,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         boolean land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        builtLand = land;
         int pad = Ui.dp(this, 16);
 
         // 標題列
@@ -187,6 +195,7 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
             scroll.addView(col);
             content = scroll;
         }
+        this.content = content;
         setContentView(content);
         Ui.setup(this, content);
         handleStartExtra(getIntent());
@@ -293,9 +302,19 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
         if (!AppState.running && ensurePermissions()) SpeedCamService.start(this);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        AppState.setListener(this);
+        render();
+    }
+
+    @Override protected void onStop() {
+        AppState.setListener(null);
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
-        AppState.setListener(this);
         AppUpdater.setListener(this);
         if (AppState.cameraCount < 0) preloadCount();
         AppUpdater.checkIfDue(this);
@@ -320,7 +339,6 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     }
 
     @Override protected void onPause() {
-        AppState.setListener(null);
         AppUpdater.setListener(null);
         if (voice.listening()) voice.cancel();
         music.setListener(null);
@@ -355,8 +373,10 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
     }
 
     private void render() {
-        renderUpdate();
         boolean running = AppState.running;
+        updatePipParams(running);
+        if (inPip) { renderPip(); return; }
+        renderUpdate();
         // 提醒中時畫面保持亮著，放在手機架上當儀表用。
         if (running) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -420,6 +440,109 @@ public class MainActivity extends Activity implements AppState.Listener, AppUpda
 
         String last = AppState.lastSpoken;
         spoken.setText(last == null || last.isEmpty() ? "" : "最近播報：" + last);
+    }
+
+    // ---- 子母畫面：提醒中離開 App 時縮成小視窗，車速和前方測速浮在地圖或音樂 App 上 ----
+
+    private boolean pipWanted() {
+        return AppState.running && AlertSettings.pip(this) && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private PictureInPictureParams pipParams(boolean auto) {
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(3, 2));
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(auto).setSeamlessResizeEnabled(false);
+        return b.build();
+    }
+
+    private Boolean lastAuto;
+
+    /** Android 12 以上交給系統在離開時自動縮小，動畫比較順。 */
+    private void updatePipParams(boolean running) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        boolean auto = running && pipWanted();
+        if (lastAuto != null && lastAuto == auto) return;
+        lastAuto = auto;
+        try { setPictureInPictureParams(pipParams(auto)); } catch (RuntimeException ignored) {}
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 31 || inPip || !pipWanted()) return;
+        try { enterPictureInPictureMode(pipParams(false)); } catch (RuntimeException ignored) {
+            // 使用者在系統設定關掉本 App 的子母畫面時會失敗，就照一般方式到背景。
+        }
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean pip, Configuration config) {
+        super.onPictureInPictureModeChanged(pip, config);
+        inPip = pip;
+        if (pip) {
+            if (voice.listening()) voice.cancel();
+            if (pipView == null) buildPipView();
+            setContentView(pipView);
+        } else {
+            boolean land = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+            if (land != builtLand) { recreate(); return; }
+            setContentView(content);
+        }
+        render();
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (inPip) return;
+        boolean land = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (land != builtLand) recreate();
+    }
+
+    private void buildPipView() {
+        pipView = new LinearLayout(this);
+        pipView.setOrientation(LinearLayout.VERTICAL);
+        pipView.setGravity(Gravity.CENTER);
+        pipView.setBackgroundColor(Ui.BG);
+        int p = Ui.dp(this, 6);
+        pipView.setPadding(p, p, p, p);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER);
+        pipSpeed = Ui.text(this, "--", 40, Ui.TEXT, true);
+        pipSign = new SpeedLimitSign(this);
+        int s = Ui.dp(this, 40);
+        LinearLayout.LayoutParams signLp = new LinearLayout.LayoutParams(s, s);
+        signLp.leftMargin = Ui.dp(this, 8);
+        top.addView(pipSpeed);
+        top.addView(pipSign, signLp);
+        pipCam = Ui.text(this, "", 14, Ui.TEXT, true);
+        pipCam.setGravity(Gravity.CENTER);
+        pipCam.setMaxLines(1);
+        pipView.addView(top);
+        pipView.addView(pipCam);
+    }
+
+    private void renderPip() {
+        if (pipView == null) return;
+        boolean running = AppState.running;
+        int kmh = AppState.speedKmh, dist = AppState.nextDistance, limit = AppState.nextLimit;
+        boolean nearOver = running && dist >= 0 && dist <= 300 && limit > 0 && kmh > limit;
+        boolean secOver = running && AppState.sectionActive && AppState.sectionLimit > 0 && AppState.sectionAvg > AppState.sectionLimit;
+        pipSpeed.setText(running && kmh >= 0 ? String.valueOf(kmh) : "--");
+        pipSpeed.setTextColor(nearOver || secOver ? Ui.RED : Ui.TEXT);
+        int signLimit = running && dist >= 0 ? limit : (running && AppState.sectionActive ? AppState.sectionLimit : 0);
+        pipSign.setLimit(signLimit);
+        pipSign.setVisibility(signLimit > 0 ? View.VISIBLE : View.GONE);
+        String line;
+        int bg;
+        if (!running) { line = "未啟動"; bg = Ui.BG; }
+        else if (nearOver) { line = "請減速　" + distance(dist); bg = Ui.RED_BG; }
+        else if (dist >= 0) {
+            line = (AppState.nextSection ? "區間 " : "測速 ") + distance(dist);
+            bg = dist <= 500 ? Ui.AMBER_BG : Ui.BG;
+        } else if (AppState.sectionActive) {
+            line = "區間平均 " + AppState.sectionAvg;
+            bg = secOver ? Ui.RED_BG : Ui.BG;
+        } else { line = "前方沒有測速"; bg = Ui.BG; }
+        pipCam.setText(line);
+        pipCam.setTextColor(nearOver ? Ui.RED : dist >= 0 && dist <= 500 ? Ui.AMBER : Ui.MUTED);
+        pipView.setBackgroundColor(bg);
     }
 
     private static String distance(int m) {

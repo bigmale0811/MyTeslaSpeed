@@ -29,7 +29,7 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends Activity implements AppState.Listener, AppUpdater.Listener {
     private static final int REQ_SETUP = 2;
 
-    private Ui.Row beep, quiet, duck, test, auto, car, setup, autoPlay, musicApp, data, battery, version, install;
+    private Ui.Row beep, quiet, duck, pip, test, auto, car, setup, autoPlay, musicApp, data, battery, version, install;
     private Speaker testSpeaker;
 
     @Override protected void onCreate(Bundle state) {
@@ -55,10 +55,12 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         quiet = new Ui.Row(this, "車速接近速限才報", true, v -> { AlertSettings.setQuiet(this, !AlertSettings.quiet(this)); render(); });
         quiet.setSubtitle("車速低於速限 5 以上時不預告，比較不吵");
         duck = new Ui.Row(this, "播報時音樂變小聲", true, v -> { AlertSettings.setDuck(this, !AlertSettings.duck(this)); render(); });
+        pip = new Ui.Row(this, "離開 App 時縮成小視窗", true, v -> { AlertSettings.setPip(this, !AlertSettings.pip(this)); render(); });
+        pip.setSubtitle("提醒中按 Home 或切到地圖、MyMusic 時，車速和前方測速浮在小視窗；拖到螢幕邊可以暫時收起");
         test = new Ui.Row(this, "試聽提醒聲音", false, v -> testSound());
         test.setSubtitle("可以先用音樂 App 播歌，聽音樂有沒有變小聲");
         root.addView(Ui.sectionTitle(this, "提醒方式"));
-        root.addView(Ui.group(this, beep.view, quiet.view, duck.view, test.view));
+        root.addView(Ui.group(this, beep.view, quiet.view, duck.view, pip.view, test.view));
 
         auto = new Ui.Row(this, "連上車子藍牙自動開始", true, v -> {
             boolean on = !CarSettings.autoStart(this);
@@ -150,6 +152,7 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         beep.setChecked(AlertSettings.beep(this));
         quiet.setChecked(AlertSettings.quiet(this));
         duck.setChecked(AlertSettings.duck(this));
+        pip.setChecked(AlertSettings.pip(this));
 
         auto.setChecked(CarSettings.autoStart(this));
         auto.setSubtitle("連上就開始提醒，斷線 1 分鐘後停止");

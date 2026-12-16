@@ -18,6 +18,10 @@ final class AlertSettings {
     /** true：播報時讓音樂暫時變小聲。 */
     static boolean duck(Context c) { return prefs(c).getBoolean("duck", true); }
 
+    /** true：提醒中離開 App 時縮成子母畫面小視窗。 */
+    static boolean pip(Context c) { return prefs(c).getBoolean("pip", true); }
+    static void setPip(Context c, boolean v) { prefs(c).edit().putBoolean("pip", v).apply(); }
+
     static void setBeep(Context c, boolean v) { prefs(c).edit().putBoolean("beep", v).apply(); }
     static void setQuiet(Context c, boolean v) { prefs(c).edit().putBoolean("quiet", v).apply(); }
     static void setDuck(Context c, boolean v) { prefs(c).edit().putBoolean("duck", v).apply(); }
