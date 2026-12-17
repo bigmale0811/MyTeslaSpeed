@@ -31,6 +31,7 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
 
     private static final int REQ_MIC = 4;
     private Ui.Row wake, wakeModel;
+    private Ui.Row oemAuto;
     private Ui.Row beep, quiet, duck, pip, test, auto, car, setup, autoPlay, musicApp, data, battery, version, install;
     private Speaker testSpeaker;
 
@@ -72,8 +73,10 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         });
         car = new Ui.Row(this, "車子的藍牙", false, v -> pickCar());
         setup = new Ui.Row(this, "完成設定", false, v -> setupNext());
+        oemAuto = new Ui.Row(this, "手機的「自動啟動」管理", false, v -> openOemAutoStart());
+        oemAuto.setSubtitle(OemAutoStart.hint());
         root.addView(Ui.sectionTitle(this, "上車自動啟動"));
-        root.addView(Ui.group(this, auto.view, car.view, setup.view));
+        root.addView(Ui.group(this, auto.view, car.view, setup.view, oemAuto.view));
 
         autoPlay = new Ui.Row(this, "連上車子藍牙自動播放 MyMusic", true, v -> {
             boolean on = !CarSettings.autoPlay(this);
@@ -180,7 +183,7 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
         renderWake();
 
         auto.setChecked(CarSettings.autoStart(this));
-        auto.setSubtitle("連上就開始提醒，斷線 1 分鐘後停止");
+        auto.setSubtitle("連上滿 1 分鐘還連著就開始提醒，斷線 1 分鐘後停止");
         autoPlay.setChecked(CarSettings.autoPlay(this));
         autoPlay.setSubtitle(CarSettings.address(this).isEmpty() ? "要先在上面選好車子的藍牙"
                 : "接著播上次的歌，沒有的話播我的最愛；藍牙短暫斷線又連回不會重播");
@@ -200,7 +203,7 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
             setup.setSubtitle(String.join("、", missing));
         }
         String last = CarSettings.lastEvent(this);
-        String lastLine = "最近一次連車：" + (last.isEmpty() ? "還沒收到連上車子藍牙的通知" : last);
+        String lastLine = "最近的連車紀錄：" + (last.isEmpty() ? "還沒收到連上車子藍牙的通知" : "\n" + last);
         setup.setSubtitle(setup.subtitle.getText().length() == 0 ? lastLine : setup.subtitle.getText() + "\n" + lastLine);
 
         StringBuilder d = new StringBuilder();
@@ -310,6 +313,12 @@ public class SettingsActivity extends Activity implements AppState.Listener, App
             startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
         } else setupNext();
         render();
+    }
+
+    private void openOemAutoStart() {
+        if (OemAutoStart.open(this)) return;
+        Toast.makeText(this, "找不到自動啟動的設定頁，請在 App 資訊裡找「自動啟動」或「背景執行」", Toast.LENGTH_LONG).show();
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     @SuppressLint("BatteryLife")

@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- 在背景自己啟動定位提醒，位置權限要「一律允許」 -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- 連上車子後 1 分鐘準時確認：用精準鬧鐘計時（Android 13 以上自動允許，不用另外設定） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- 直接跳出「不限制耗電」的詢問 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App 內更新：下載新版後交給系統安裝畫面 -->
@@ -73,5 +76,10 @@
                 <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- 連上車子滿 1 分鐘的計時到了 -->
+        <receiver
+            android:name=".CarStartTimer"
+            android:exported="false" />
     </application>
 </manifest>

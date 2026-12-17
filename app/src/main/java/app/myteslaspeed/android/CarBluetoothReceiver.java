@@ -9,7 +9,8 @@ import android.os.Build;
 
 /**
  * 手機連上／斷開藍牙裝置時，系統會通知這裡（就算 App 沒開也會）。
- * 如果是使用者選的那台車：連上就開始測速提醒（和自動播放音樂），斷開就準備停止。
+ * 如果是使用者選的那台車：連上時先自動播放音樂，並開始 1 分鐘計時（CarStartTimer），
+ * 滿 1 分鐘還連著才開始測速提醒；1 分鐘內斷線就取消。斷開就準備停止。
  * 除了「藍牙連線」通知，也聽「通話」和「音樂」藍牙接好的通知，有些手機只送其中一種。
  */
 public class CarBluetoothReceiver extends BroadcastReceiver {
@@ -46,8 +47,11 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
             if (autoStart) carConnected(context);
         } else {
             CarSettings.setStoppedInCar(context, false);
+            boolean early = CarStartTimer.cancel(context);
             if (autoPlay) MusicLink.get(context).carLeft();
             if (!autoStart) return;
+            if (early && !AppState.running) CarSettings.log(context, "連上車子不到 1 分鐘就斷線，這次不開始");
+            else CarSettings.log(context, "車子藍牙斷線");
             Notifications.cancelTapToStart(context);
             if (AppState.running) tryStartService(context, SpeedCamService.ACTION_CAR_LEFT);
         }
@@ -56,22 +60,30 @@ public class CarBluetoothReceiver extends BroadcastReceiver {
     private static void carConnected(Context context) {
         if (AppState.running) {
             // 短暫斷線又連回來：取消倒數停止。
+            CarSettings.setConnectedAt(context, System.currentTimeMillis());
             CarSettings.log(context, "連上車子，提醒本來就在執行");
             tryStartService(context, SpeedCamService.ACTION_CAR_BACK);
             return;
         }
+        CarStartTimer.schedule(context);
+        CarSettings.log(context, "連上車子，1 分鐘後還連著就開始提醒");
+    }
+
+    /** 連上車子滿 1 分鐘（由 CarStartTimer 叫）：在背景開始提醒，不准的話改跳通知。 */
+    static void startAfterWait(Context context) {
+        if (AppState.running) return;
         java.util.List<String> missing = AutoStart.missing(context);
         if (missing.isEmpty()) {
             try {
                 SpeedCamService.startFromCar(context);
                 Notifications.cancelTapToStart(context);
-                CarSettings.log(context, "連上車子，已自動開始提醒");
+                CarSettings.log(context, "連上車子滿 1 分鐘，已自動開始提醒");
                 return;
             } catch (RuntimeException e) {
                 // Android 不准背景啟動時（例如設定被改掉），改用通知請使用者點一下。
-                CarSettings.log(context, "連上車子，但 Android 不准在背景開始：" + e.getClass().getSimpleName());
+                CarSettings.log(context, "滿 1 分鐘，但 Android 不准在背景開始：" + e.getClass().getSimpleName() + "，改跳通知");
             }
-        } else CarSettings.log(context, "連上車子，但還缺設定：" + String.join("、", missing) + "，改跳通知");
+        } else CarSettings.log(context, "滿 1 分鐘，但還缺設定：" + String.join("、", missing) + "，改跳通知");
         Notifications.showTapToStart(context);
     }
 
