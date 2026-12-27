@@ -8,13 +8,18 @@ import android.media.ToneGenerator;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 import org.vosk.android.RecognitionListener;
 import org.vosk.android.SpeechService;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
+
+import app.myteslaspeed.core.WakeGate;
 import java.util.concurrent.Executors;
 
 /**
@@ -22,7 +27,7 @@ import java.util.concurrent.Executors;
  * 只辨識這一句（加上「其他聲音」），不用網路，比一般語音辨識省電。
  */
 final class WakeWord implements RecognitionListener, VoiceInput.Listener {
-    static final String PHRASE = "你好小特";
+    static final String PHRASE = WakeGate.PHRASE;
     private static final String GRAMMAR = "[\"你好 小 特\", \"[unk]\"]";
     private static final float RATE = 16000f;
 
@@ -33,6 +38,7 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final VoiceInput command;
+    private final WakeGate gate = new WakeGate();
     private Model model;
     private Recognizer recognizer;
     private SpeechService speech;
@@ -78,6 +84,7 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
             try {
                 Model m = new Model(VoskModel.dir(context).getAbsolutePath());
                 Recognizer r = new Recognizer(m, RATE, GRAMMAR);
+                r.setWords(true); // 每個字附上把握度和時間，用來擋掉誤觸
                 main.post(() -> {
                     if (stopped) { r.close(); m.close(); return; }
                     model = m;
@@ -128,10 +135,18 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
         AppState.changed();
     }
 
-    private static boolean heardPhrase(String json, String key) {
+    /** 只看一句講完的結果，而且每個字都要夠有把握（見 WakeGate）。 */
+    private static boolean heardPhrase(String json) {
         try {
-            String t = new JSONObject(json).optString(key, "").replace(" ", "");
-            return t.contains(PHRASE);
+            JSONArray arr = new JSONObject(json).optJSONArray("result");
+            if (arr == null) return false;
+            List<WakeGate.Word> words = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                words.add(new WakeGate.Word(o.optString("word", ""), o.optDouble("conf", 0),
+                        o.optDouble("start", 0), o.optDouble("end", 0)));
+            }
+            return WakeGate.isWake(words);
         } catch (Exception e) {
             return false;
         }
@@ -152,8 +167,11 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
     }
 
     // ---- Vosk 回呼（在主執行緒） ----
-    @Override public void onPartialResult(String hypothesis) { if (heardPhrase(hypothesis, "partial")) woke(); }
-    @Override public void onResult(String hypothesis) { if (heardPhrase(hypothesis, "text")) woke(); }
+    @Override public void onPartialResult(String hypothesis) { }
+    @Override public void onResult(String hypothesis) {
+        // App 自己正在講（測速提醒、「沒聽懂」）時聽到的不算。
+        if (!speaker.busy() && heardPhrase(hypothesis)) woke();
+    }
     @Override public void onFinalResult(String hypothesis) { }
     @Override public void onError(Exception e) {
         pauseListening();
@@ -165,14 +183,23 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
     @Override public void onVoiceStatus(String text, boolean listening) {
         if (listening) return;
         String say = null;
-        if (text.contains("沒聽清楚")) say = "沒聽清楚";
-        else if (text.contains("沒聽懂")) say = "沒聽懂，請再說一次";
+        long wait;
+        if (text.contains("沒聽清楚")) {
+            // 叫醒後什麼都沒聽到，多半是音樂誤觸：不出聲，晚一點再聽，連續誤觸就等更久。
+            wait = gate.nothingHeard();
+            AppState.wakeMessage = "剛才可能是誤觸，" + (wait / 1000) + " 秒後再聽";
+            AppState.changed();
+            main.postDelayed(() -> { inCommand = false; listen(); }, wait);
+            return;
+        }
+        wait = gate.commandHeard();
+        if (text.contains("沒聽懂")) say = "沒聽懂，請再說一次";
         else if (text.contains("網路")) say = "語音辨識需要網路";
         else if (text.contains("MyMusic")) say = "要裝 MyMusic 才能點歌";
         else if (text.startsWith("語音辨識失敗") || text.startsWith("無法開始聽") || text.contains("權限")) say = "語音辨識失敗";
         if (say != null) speaker.speak(say);
         AppState.wakeMessage = text;
         AppState.changed();
-        main.postDelayed(() -> { inCommand = false; listen(); }, say != null ? 2500 : 1200);
+        main.postDelayed(() -> { inCommand = false; listen(); }, wait);
     }
 }

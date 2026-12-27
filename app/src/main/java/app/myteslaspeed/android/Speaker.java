@@ -100,7 +100,15 @@ final class Speaker {
         if (duck) audio.requestAudioFocus(focus);
     }
 
+    private long lastDone;
+
+    /** App 正在講話，或剛講完不到 1.5 秒（喚醒詞要忽略這段時間，免得把自己的聲音當成有人叫）。 */
+    synchronized boolean busy() {
+        return playing > 0 || android.os.SystemClock.elapsedRealtime() - lastDone < 1500;
+    }
+
     private synchronized void finished() {
+        lastDone = android.os.SystemClock.elapsedRealtime();
         if (playing > 0) playing--;
         if (playing == 0) audio.abandonAudioFocusRequest(focus);
     }
