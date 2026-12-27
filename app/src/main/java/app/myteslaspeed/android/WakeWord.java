@@ -166,6 +166,7 @@ final class WakeWord implements RecognitionListener, VoiceInput.Listener {
         if (listening) return;
         String say = null;
         if (text.contains("沒聽清楚")) say = "沒聽清楚";
+        else if (text.contains("沒聽懂")) say = "沒聽懂，請再說一次";
         else if (text.contains("網路")) say = "語音辨識需要網路";
         else if (text.contains("MyMusic")) say = "要裝 MyMusic 才能點歌";
         else if (text.startsWith("語音辨識失敗") || text.startsWith("無法開始聽") || text.contains("權限")) say = "語音辨識失敗";
